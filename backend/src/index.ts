@@ -42,23 +42,20 @@ app.use(express.json({ limit: "16kb" }));
 app.use("/api/links", linksRouter);
 
 app.get("/health", async (_req, res) => {
-  try {
-    await pool.query("SELECT 1");
-    const redisPing = await redis.ping();
-
-    res.json({
-      ok: true,
-      postgres: true,
-      redis: redisPing === "PONG",
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(503).json({
-      ok: false,
-      postgres: false,
-      redis: false,
-    });
+  const [pg, rd] = await Promise.allSettled([pool.query("SELECT 1"), redis.ping()]);
+  for (const result of [pg, rd]) {
+    if (result.status === "rejected") {
+      console.error("health check failed", result.reason);
+    }
   }
+  const postgres = pg.status === "fulfilled";
+
+  // Redirects still work without Redis, so only Postgres decides the status.
+  res.status(postgres ? 200 : 503).json({
+    ok: postgres,
+    postgres,
+    redis: rd.status === "fulfilled",
+  });
 });
 
 if (existsSync(webDist)) {

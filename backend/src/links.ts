@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { setCachedLink } from "./cache.js";
 import { pool } from "./db.js";
 import { publicBaseUrl } from "./env.js";
 import { hashCreateRequest, isValidIdempotencyKey } from "./idempotency.js";
@@ -49,7 +50,13 @@ async function insertLink(params: {
     ],
   );
 
-  return result.rows[0];
+  const row = result.rows[0];
+  // Fills the cache and replaces any "not found" marker for this code.
+  await setCachedLink(row.short_code, {
+    originalUrl: row.original_url,
+    expiresAt: row.expires_at.toISOString(),
+  });
+  return row;
 }
 
 // Sends the original link if this key was already used. Returns true if it responded.
@@ -116,7 +123,8 @@ linksRouter.post("/", createLinkRateLimit, async (req, res) => {
   if (customAlias) {
     if (!isValidAlias(customAlias)) {
       res.status(400).json({
-        error: "customAlias must be 3-16 characters: letters, numbers, _ or -",
+        error:
+          "customAlias is reserved or invalid. Use 3-16 characters: letters, numbers, _ or -",
       });
       return;
     }
